@@ -1,6 +1,17 @@
 {
   "name": "workbench",
-  "description": "Spec-driven development flow (spec, plan, tasks, implement), .NET and messaging agents, and guardian hooks.",
-  "version": "0.4.0",
-  "author": { "name": "Rafael Siqueira", "email": "raf4ael@gmail.com" }
+  "description": "Language-agnostic core: right-sized development flow (develop, spec, plan, tasks, implement, wrap-up), review, debugging and testing skills, independent review agents, and guardian hooks that enforce limits as code.",
+  "version": "2.0.0",
+  "author": {
+    "name": "Rafael Siqueira",
+    "url": "https://github.com/rafael-ventura"
+  },
+  "repository": "https://github.com/rafael-ventura/workbench-ai",
+  "keywords": [
+    "workflow",
+    "spec-driven",
+    "guardrails",
+    "hooks",
+    "code-review"
+  ]
 }

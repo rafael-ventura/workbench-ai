@@ -1,0 +1,9 @@
+{
+  "name": "workbench-python",
+  "description": "Python stack pack for workbench: environments with uv or poetry, pytest, ruff and type checking.",
+  "version": "2.0.0",
+  "author": {
+    "name": "Rafael Siqueira",
+    "url": "https://github.com/rafael-ventura"
+  }
+}

@@ -1,0 +1,14 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Set up the project's runtime here (actions/setup-node, actions/setup-python, ...).
+      - run: <install command>
+      - run: <lint command>
+      - run: <test command>

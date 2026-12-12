@@ -1,6 +1,7 @@
 ---
 name: incident
-description: Investigate a production incident like a war room - build a timeline from logs, timestamps, data and deploys, separate mitigation from root cause, and write a blameless postmortem. Use when the user reports something broken in production, an outage, data inconsistency or a spike of errors.
+description: Investigate a production incident like a war room - build a timeline from logs, timestamps, data and deploys, separate mitigation from root cause, and write a blameless postmortem. Read-only on production. Run it when the user types /workbench:incident or reports an outage, data inconsistency or error spike in production.
+disable-model-invocation: true
 ---
 
 # Incident: timeline first, theories second
@@ -18,7 +19,7 @@ Normalize every timestamp to one zone. Mismatched zones are a classic false lead
 - What changed right before the first error? Start there.
 - Compare a failing case with a working one: same endpoint, tenant, payload size, version?
 - For data problems, find the first bad record and walk back what wrote it.
-- For messaging, check queue depth, error queues, redeliveries and consumer restarts.
+- For messaging, check queue depth, dead-letter queues, redeliveries and consumer restarts.
 - Use read-only queries. Never run `UPDATE` or `DELETE` on production data without explicit approval and a backup plan.
 
 ## 4. Root cause and fixes
@@ -29,4 +30,4 @@ Separate: the **trigger** (what started it), the **root cause** (why it was poss
 # Incident · <title> · <date>
 Impact · Timeline · Trigger · Root cause · Contributing factors · What went well · Action items (owner, priority)
 ```
-Keep client names and personal data out of anything that leaves the company.
+Keep client names and personal data out of anything that leaves the company. Offer `wrap-up` for the lessons that belong in `docs/known-issues.md`.

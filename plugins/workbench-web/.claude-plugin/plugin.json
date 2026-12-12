@@ -1,0 +1,9 @@
+{
+  "name": "workbench-web",
+  "description": "Web UI pack for workbench: Playwright MCP (pinned) and a web-quality skill for accessibility, performance and responsive checks.",
+  "version": "2.0.0",
+  "author": {
+    "name": "Rafael Siqueira",
+    "url": "https://github.com/rafael-ventura"
+  }
+}

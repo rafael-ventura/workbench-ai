@@ -1,0 +1,9 @@
+{
+  "name": "workbench-node",
+  "description": "Node.js / TypeScript stack pack for workbench: package manager discipline, dependency upgrades, lint and type-check routines.",
+  "version": "2.0.0",
+  "author": {
+    "name": "Rafael Siqueira",
+    "url": "https://github.com/rafael-ventura"
+  }
+}

@@ -1,14 +1,7 @@
 # workbench-ai
 
-**workbench** is a Claude Code toolkit for shipping software faster **without lowering the bar**. It bundles three
-things that work together:
-
-- **Skills** that encode a working method: how to review, test, trace a flow, write unit tests,
-  handle Git and build features from a spec.
-- **MCP servers** that give Claude the right sources: real code symbols, current library docs,
-  official .NET docs and a real browser.
-- **Guardians**, hooks that run as code and hold the line even when the model forgets an
-  instruction: no secrets edited or committed, no force-push to main, no push on a broken build.
+**workbench** is a Claude Code kit that any project inherits, whatever the language: a working method, a small set of
+measured knowledge sources, and limits enforced as code. One agnostic core, plus optional stack packs.
 
 ```
             you ── intent, context, judgment
@@ -16,139 +9,193 @@ things that work together:
    ┌─────────▼─────────┐
    │      skills       │  method: what to do, in which order, how to verify
    ├───────────────────┤
-   │    MCP servers    │  knowledge: code symbols, docs, browser
+   │  MCP / LSP        │  knowledge: current docs, real symbols, a real browser
    ├───────────────────┤
-   │     guardians     │  limits: what must never happen
+   │     guardians     │  limits: what must never happen, enforced by hooks
    └─────────┬─────────┘
              ▼
         your codebase
 ```
 
-## Where the efficiency comes from
+## Principles
 
-| Without the kit | With the kit |
+1. **Limits are code, not requests.** A critical rule becomes a hook that exits 2 or a `permissions.deny` rule. Text in `CLAUDE.md` is a wish; a hook runs every time.
+2. **Context is a budget.** Every skill, MCP server and line of `CLAUDE.md` costs tokens in every session. Only what pays for itself stays.
+3. **Humans decide at the expensive points:** spec, plan and diff. The agent does the rest and proves it.
+4. **Agnostic core, optional stack packs.** No language in the core. Stack knowledge lives in packs you install per project.
+5. **Personal ≠ project ≠ kit.** Your preferences go in `~/.claude/CLAUDE.md`; project rules in the repo's `AGENTS.md`; method in the plugin.
+6. **Measure before keeping.** An MCP server, skill or hook nobody uses gets removed. Usage is logged, not assumed.
+7. **Portable across agents.** Project instructions live in `AGENTS.md` (read by Codex, Cursor, Copilot, Gemini CLI and others), and `CLAUDE.md` imports it with `@AGENTS.md`. Skills use the open Agent Skills format.
+
+## Install
+
+Without cloning:
+
+```bash
+claude plugin marketplace add rafael-ventura/workbench-ai
+claude plugin install workbench@workbench-ai
+# optional stack packs
+claude plugin install workbench-node@workbench-ai      # + typescript-lsp@claude-plugins-official
+claude plugin install workbench-python@workbench-ai    # + pyright-lsp@claude-plugins-official
+claude plugin install workbench-dotnet@workbench-ai    # + csharp-lsp@claude-plugins-official
+claude plugin install workbench-web@workbench-ai
+claude mcp add -s user --transport http context7 https://mcp.context7.com/mcp
+```
+
+Or from a clone, with the installer (Windows, macOS, Linux; needs Node 20+, 22 LTS recommended):
+
+```bash
+node install.mjs                                    # interactive
+node install.mjs --yes --stacks=node,web            # unattended
+node install.mjs --dry-run --stacks=node            # show what would change
+```
+
+The installer also merges secret-read denials (`Read(**/.env)`, keys, certificates) into `~/.claude/settings.json`
+without removing anything you have, offers to install `global/CLAUDE.md` (personal preferences; edit it first), and
+removes the v1 user-scope servers that are now retired or moved into packs.
+
+Then, in each repository: `/workbench:init-project`.
+
+## The core plugin: `workbench`
+
+### Skills
+
+Skills marked *manual* run only when you type them (`disable-model-invocation`), so the model can't jump into the middle of a flow.
+
+| Moment | Skill | Invocation | What it does |
+|---|---|---|---|
+| Build | `develop` | auto | The entry point. Sizes the request: small → change, test, prove; medium → plan mode; large → spec flow |
+| | `spec` → `plan` → `tasks` → `implement` | manual | Spec-driven flow for large features, stopping for approval at each step |
+| | `wrap-up` | manual / end of implement | Captures what was learned into `docs/known-issues.md`, `AGENTS.md` or an ADR |
+| | `refactor` | auto | Same behavior, better shape: characterization tests first, one mechanical step at a time |
+| Understand | `trace` | auto | Follows a flow end to end and draws a sequence diagram |
+| | `read-docs` | auto | PDFs and images as engineering input, with page references |
+| | `learn` | manual | Teaches by mapping to what you already know (read from your `~/.claude/CLAUDE.md`) |
+| Verify | `unit-tests` | auto | Tests that protect behavior, proven by breaking the code on purpose |
+| | `verify-e2e` | auto | Runs the real app: browser, HTTP or CLI |
+| | `review` | auto | Reports only bugs with a concrete failure scenario |
+| | `security-review` | manual | Attack surface, OWASP classes, secrets, reachable vulnerable dependencies |
+| Fix | `debug` | auto | Hypotheses before searching, one at a time, regression test |
+| | `incident` | manual | War-room timeline, mitigation first, read-only on production, blameless postmortem |
+| | `sql-tune` | auto | Execution plans, indexes, rewrites, measured before and after |
+| Ship | `git` | auto | Branches, commits, PRs and conflict resolution, asking before anything destructive |
+| | `adr` | auto | Records a decision with real options and consequences |
+| Setup | `init-project` | manual | `AGENTS.md`, `CLAUDE.md`, settings, guardians, docs and CI for a repo, with verified commands |
+| | `mcp-audit` | manual | Keep / move to project / remove, per MCP server, from measured usage |
+
+### Agents
+
+| Agent | Use |
 |---|---|
-| Re-explaining how you like reviews, commits and tests every session | The method lives in skills and loads on demand |
-| The model guessing a library API from memory | Context7 and Microsoft Learn fetch the current docs first |
-| Grepping a large C# solution and missing DI registrations | Serena, Roslyn and the C# language server resolve real symbols |
-| Finding the type error only when you build | Language servers report it right after the edit |
-| "Please don't commit the .env" as a polite request | A hook that blocks it, every time |
-| Features that drift from what was asked | Spec → plan → tasks → implement, with a stop for review at each step |
+| `bug-hunter` | Diagnoses a bug in its own context and reports root cause with evidence. Doesn't edit |
+| `reviewer` | Independent review with a clean context, not anchored on the conversation that wrote the code |
+| `messaging-reviewer` | Duplicates, lost messages, retries, poison messages, ordering and compensation, for any broker |
 
-## It works best when you bring your part
+### Guardians (hooks)
 
-The kit multiplies what you already know. It does not replace it.
+| Event | Script | Does |
+|---|---|---|
+| `PreToolUse` Edit, Write, MultiEdit, NotebookEdit, Bash, PowerShell | `guard.mjs` | Blocks editing, reading or writing secret files (including through the shell), `git add`/`commit` of secrets (`-a` included), force-push to main/master (including `+ref`), per-project forbidden text, and runs `prePush` before pushes |
+| `PostToolUse` Edit, Write, MultiEdit, NotebookEdit | `after-edit.mjs` | Runs the project's formatter on the edited file, without a shell |
+| `PostToolUse` `mcp__.*` | `mcp-usage.mjs` | Appends server and tool name (never arguments) to `~/.claude/workbench/mcp-usage.jsonl` |
+| `UserPromptSubmit` | `route.mjs` | For build/fix prompts that name no flow, adds one line pointing to `develop`. Never blocks |
+| `SessionStart` | `context.mjs` | Current branch and specs in progress |
+| `Stop` | `verify.mjs` | Opt-in: if files were edited this turn, runs the project's `verify` and sends failures back |
 
-- **Know the documentation.** Read the skill files and the README of each MCP. Knowing what a
-  skill will do, and what a server can reach, is how you pick the right one and spot when the
-  output is off.
-- **Know the language and the domain.** You can only judge a review of messaging code if you
-  understand idempotency and retries yourself. The kit speeds up an engineer; it doesn't make one.
-- **Say what you want, precisely.** Name the goal, the constraints, the files involved and what
-  "done" means. A vague request gets a plausible answer; a precise one gets the right one.
-- **Stay in the loop.** Read specs and plans before approving them, and read the diff before
-  merging. The checkpoints exist so your judgment lands where it matters most.
-
-## Skills
-
-Eighteen skills, grouped by the moment you need them. Each is a short Markdown file in
-`plugins/workbench/skills/`; read them, they are the method written down.
-
-### Understand
-| Command | What it does |
-|---|---|
-| `/workbench:trace` | Follows a flow from the entry point through every layer, message and query, and draws a sequence diagram. Run it before changing unfamiliar code. |
-| `/workbench:read-docs` | Reads PDFs and images as engineering input: specs, standards, vendor manuals, error screenshots, mockups and diagrams. Every extracted rule keeps its page number. |
-| `/workbench:learn` | Teaches a new technology by mapping it to what you know, using your own repo as material, and leaves exercises for you to solve. |
-
-### Build
-| Command | What it does |
-|---|---|
-| `/workbench:develop` | The entry point. Sizes the request and takes the direct path for small changes or the spec flow for features. |
-| `/workbench:spec` → `:plan` → `:tasks` → `:implement` | Spec-driven flow: what and why, then how, then small verifiable steps, then the build. Each step stops for your review. |
-| `/workbench:refactor` | Changes structure without changing behavior: characterization tests first, one mechanical step at a time. |
-| `/workbench:upgrade-dotnet` | .NET Framework to modern .NET, version bumps and package updates, project by project, always green. |
-
-### Verify
-| Command | What it does |
-|---|---|
-| `/workbench:unit-tests` | Tests that protect behavior and edge cases, proven by breaking the code once on purpose. |
-| `/workbench:test` | Runs the app and checks it for real with Playwright, Chrome or HTTP calls, including the browser console and queues. |
-| `/workbench:review` | Code review of a diff, branch or PR. Reports only bugs it can back with a concrete failure scenario. |
-
-### Fix
-| Command | What it does |
-|---|---|
-| `/workbench:debug` | Reproduce, gather evidence, test one hypothesis at a time, fix the root cause, add a regression test. |
-| `/workbench:incident` | War-room mode: impact, mitigation first, a timeline from logs and deploys, then a blameless postmortem. Read-only on production. |
-| `/workbench:sql-tune` | Slow SQL Server or PostgreSQL queries and ORM-generated SQL: execution plans, indexes, rewrites, measured before and after. |
-
-### Ship and record
-| Command | What it does |
-|---|---|
-| `/workbench:git` | Branches, commits, PRs and conflict resolution that reads the intent of both sides, asking before anything destructive. |
-| `/workbench:adr` | Records an architecture decision with context, real options and consequences, while it's still fresh. |
-
-**Agents:** `dotnet-bug-hunter` investigates .NET exceptions and failing tests;
-`messaging-reviewer` checks consumers, publishers, outbox and sagas for duplicates, lost
-messages, retries and poison messages.
-
-## Guardians
-
-Always on:
-- Block edits to secret files: `.env`, `.env.local`, keys, `credentials.json`. `.env.example` is fine.
-- Block `git commit` while a secret file is staged.
-- Block force-push to `main`/`master`.
+Shell commands are tokenized (operators, quotes, redirections, `bash -c`/`pwsh -Command` wrappers, `git -C`), not regex-matched.
+Every rule has a test: `node --test plugins/workbench/hooks/test test`, run in CI on Windows, Linux and macOS.
 
 Per project, in `.claude/guardians.json`:
 
 ```json
 {
-  "forbidden": [{ "text": "—", "reason": "No em dashes in site copy.", "paths": ["src/"] }],
-  "prePush": "npm run build",
+  "forbidden": [{ "text": "console.log(", "reason": "Use the logger.", "paths": ["src/"] }],
+  "prePush": "npm test",
+  "verify": "npm run lint && npm test",
   "afterEdit": [
-    { "ext": [".ts", ".tsx"], "run": "npx prettier --write \"{file}\"" },
-    { "ext": [".cs"], "run": "dotnet format --include \"{file}\"" }
+    { "ext": [".ts", ".tsx"], "run": ["npx", "prettier", "--write", "{file}"] },
+    { "ext": [".py"], "run": ["ruff", "format", "{file}"] }
   ]
 }
 ```
 
-## MCP servers and language servers
+`afterEdit.run` is an argument array and never goes through a shell. `prePush` and `verify` may be a string (your own
+command line, shell syntax allowed) or an array.
 
-Installed for every project:
+## Stack packs
 
-| Server | Why |
+| Pack | Contents |
 |---|---|
-| Serena, Roslyn | Semantic C# navigation and refactoring |
-| C# and TypeScript language servers | Errors right after each edit (Anthropic's official LSP plugins) |
-| Context7 | Current, version-specific docs for third-party libraries |
-| Microsoft Learn | Official .NET and Azure documentation |
-| NuGet (official, Microsoft) | Package versions published after the model's training, vulnerabilities and compatible updates |
-| Playwright | Scripted browser checks; Claude in Chrome covers logged-in sessions |
+| `workbench-node` | `node-stack` notes (lockfile discipline, scripts, ESM/CJS, formatters), `upgrade-deps` |
+| `workbench-python` | `python-stack` notes (uv/poetry/pip, pytest, ruff, types) |
+| `workbench-dotnet` | `upgrade-dotnet`, `dotnet-stack` notes (EF Core, NHibernate, MassTransit), Microsoft Learn and NuGet MCP |
+| `workbench-web` | Playwright MCP pinned to a version, `web-quality` (accessibility, performance, responsive) |
 
-Add per project, in that repo's `.mcp.json`, because they need connection details:
+Pair each with the official LSP plugin (`typescript-lsp`, `pyright-lsp`, `csharp-lsp`, `gopls-lsp`, `rust-analyzer-lsp`...):
+diagnostics right after each edit are the cheapest form of code knowledge.
 
-| Server | When |
-|---|---|
-| [Postgres MCP Pro](https://github.com/crystaldba/postgres-mcp) | Postgres projects: schema, explain plans, index tuning. Use a read-only user |
-| [Azure DevOps](https://github.com/microsoft/azure-devops-mcp) (`@azure-devops/mcp`) | Work items, repos and pipelines on Azure DevOps |
-| [Aspire MCP](https://aspire.dev/get-started/aspire-mcp-server/) and [aspire-skills](https://github.com/microsoft/aspire-skills) | Aspire apps: resources, logs and traces of the running app. Both official from Microsoft |
-| [RabbitMQ](https://github.com/amazon-mq/mcp-server-rabbitmq) | Inspect queues, bindings and error queues of a local broker while debugging messaging |
-| A SQL Server MCP | SQL Server projects. There's no official one yet; prefer a read-only login |
+## The project layer
 
-Left out on purpose: the GitHub MCP, because the `gh` CLI does the same with less context; Memory
-and Sequential Thinking, because Claude Code has built-in memory and extended thinking. Every
-server adds tool descriptions to each request, so fewer good servers beat many.
+`/workbench:init-project` creates, from `plugins/workbench/templates/project/`:
 
-## Install
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\install.ps1
+```text
+AGENTS.md                 single source of truth: stack, verified commands, conventions, what never to do
+CLAUDE.md                 @AGENTS.md (+ Claude Code specifics only)
+.claude/settings.json     permissions allow/ask/deny + enabled plugins
+.claude/guardians.json    forbidden, prePush, verify, afterEdit
+.mcp.json                 project MCP servers, credentials from environment variables
+docs/ARCHITECTURE.md
+docs/known-issues.md      fed by wrap-up, pruned monthly
+docs/decisions/           ADRs
+.github/workflows/ci.yml  build and tests required on every PR
 ```
 
-Prerequisites: Claude Code, Node 22, the .NET SDK, Serena (`serena.exe` in `~/.local/bin`) and
-`dotnet tool install -g RoslynMcp.Server`. Re-running the script is safe.
+## MCP servers: the rule
 
-## Updating
+Measured over 45 Claude Code sessions on one machine (Jul to Dec 2026):
 
-Edit the files here, then run `claude plugin marketplace update workbench-ai` and restart Claude Code.
+| Server | Calls | Sessions |
+|---|---:|---:|
+| playwright | 765 | 10 |
+| azure-devops | 337 | 24 |
+| claude-in-chrome | 237 | 6 |
+| Microsoft 365 (connector) | 87 | 7 |
+| Claude Docs (connector) | 71 | 5 |
+| graylog | 15 | 3 |
+| serena | 0 | 0 |
+| rpt-mcp | 0 | 0 |
+
+For comparison: `Bash` 3,797, `Read` 770, `PowerShell` 718, `Grep` 151. Servers that reach something the agent can't
+reach otherwise (a browser, an authenticated system, logs) get used a lot. Servers that compete with native tools
+(semantic code navigation) don't.
+
+A server stays only if all three hold:
+
+1. **Unique access:** it gives something `Read`/`Grep`/shell/an official CLI can't.
+2. **No cheaper CLI:** if `gh`, `az`, `psql`, `docker` or `kubectl` does it, use the CLI and document it in a skill.
+3. **Measured use:** it had calls in the last 30 days. `/workbench:mcp-audit` checks.
+
+| Server | Where |
+|---|---|
+| Context7 | user scope, the only global MCP |
+| Playwright | `workbench-web` pack, pinned version |
+| Claude in Chrome | comes with Claude; used by `verify-e2e` for logged-in sessions |
+| Microsoft Learn, NuGet | `workbench-dotnet` pack |
+| Postgres, SQL Server, RabbitMQ, Aspire, Azure DevOps | the project's `.mcp.json`, read-only user, credentials from env |
+| GitHub MCP, Memory, Sequential Thinking | left out: `gh`, built-in memory and extended thinking cover them |
+| Serena, Roslyn | removed: zero measured use, replaced by LSP plugins |
+
+## It works best when you bring your part
+
+The kit multiplies what you already know. Read the skills (they are the method written down), know the language and
+the domain well enough to judge the output, say precisely what you want and what "done" means, and read specs, plans
+and diffs before approving them.
+
+## Development
+
+```bash
+node --test plugins/workbench/hooks/test test   # all tests
+claude plugin validate .                         # manifests
+```
+
+After editing: `claude plugin marketplace update workbench-ai` and restart Claude Code. See `CHANGELOG.md`.

@@ -1,47 +1,34 @@
 // PostToolUse hook: runs the project's formatter or linter on the file Claude just edited.
 // Opt-in through <project>/.claude/guardians.json:
-//   { "afterEdit": [{ "ext": [".ts", ".tsx"], "run": "npx prettier --write \"{file}\"" },
-//                   { "ext": [".cs"], "run": "dotnet format --include \"{file}\"" }] }
+//   { "afterEdit": [{ "ext": [".ts", ".tsx"], "run": ["npx", "prettier", "--write", "{file}"] },
+//                   { "ext": [".py"], "run": ["ruff", "format", "{file}"] }] }
+// `run` is an argument array and runs without a shell, so a file name can never inject a command.
+// The v1 string form is still accepted: it is split into arguments the same way, also without a shell.
 // A failing command exits 2 so its output goes back to Claude to fix.
 
-import { execSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { extname, join } from 'node:path';
+import { extname } from 'node:path';
+import { loadGuardians, projectDirOf, readEvent } from './lib/event.mjs';
+import { runArgv, tail } from './lib/run.mjs';
+import { splitCommand } from './lib/shell.mjs';
 
-let raw = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', chunk => (raw += chunk));
-process.stdin.on('end', () => {
-  let event;
-  try {
-    event = JSON.parse(raw);
-  } catch {
-    process.exit(0);
+const event = await readEvent();
+const file = event?.tool_input?.file_path ?? event?.tool_input?.notebook_path;
+if (!file) process.exit(0);
+
+const projectDir = projectDirOf(event);
+const { rules, error } = loadGuardians(projectDir);
+if (error) process.exit(0); // guard.mjs already reports a broken config
+
+const ext = extname(file).toLowerCase();
+for (const rule of rules.afterEdit ?? []) {
+  if (!rule.ext?.map(e => e.toLowerCase()).includes(ext)) continue;
+  const template = Array.isArray(rule.run) ? rule.run : (splitCommand(String(rule.run))[0]?.words ?? []);
+  if (!template.length) continue;
+  const argv = template.map(arg => arg.replaceAll('{file}', file));
+  const result = runArgv(argv, { cwd: projectDir });
+  if (result.status !== 0) {
+    process.stderr.write(`[workbench guardian] "${template.join(' ')}" failed after editing ${file}:\n${tail(result.error ?? result.output)}\n`);
+    process.exit(2);
   }
-
-  const file = event.tool_input?.file_path;
-  const projectDir = process.env.CLAUDE_PROJECT_DIR || event.cwd || process.cwd();
-  const config = join(projectDir, '.claude', 'guardians.json');
-  if (!file || !existsSync(config)) process.exit(0);
-
-  let rules;
-  try {
-    rules = JSON.parse(readFileSync(config, 'utf8')).afterEdit ?? [];
-  } catch {
-    process.exit(0); // guard.mjs already reports a broken config
-  }
-
-  const ext = extname(file).toLowerCase();
-  for (const rule of rules) {
-    if (!rule.ext?.includes(ext)) continue;
-    const command = rule.run.replaceAll('{file}', file);
-    try {
-      execSync(command, { cwd: projectDir, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', timeout: 120_000 });
-    } catch (err) {
-      const output = `${err.stdout ?? ''}${err.stderr ?? ''}`.trim().split('\n').slice(-20).join('\n');
-      process.stderr.write(`[workbench guardian] "${command}" failed after editing ${file}:\n${output}\n`);
-      process.exit(2);
-    }
-  }
-  process.exit(0);
-});
+}
+process.exit(0);
