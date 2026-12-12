@@ -1,0 +1,6 @@
+{
+  "forbidden": [],
+  "prePush": "<test command>",
+  "verify": "<lint command> && <test command>",
+  "afterEdit": []
+}

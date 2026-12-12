@@ -1,6 +1,7 @@
 ---
 name: implement
-description: Execute specs/NNN-slug/tasks.md one task at a time, verifying and ticking each box, then review the result. Use after /workbench:tasks is approved, or when the user says to implement or continue a spec.
+description: Execute specs/NNN-slug/tasks.md one task at a time, verifying and ticking each box, then review the result and close with wrap-up. Run it when the user types /workbench:implement, or asks to continue a spec whose tasks are approved.
+disable-model-invocation: true
 ---
 
 # Implement: build it task by task
@@ -14,9 +15,10 @@ Work from `specs/NNN-*/tasks.md`. Re-read `spec.md` and `plan.md` first.
 4. If the task turns out wrong or the plan no longer fits, **stop and tell the user**. Update the plan only with their agreement.
 
 ## When all tasks are done
-1. Run the full build and test suite.
+1. Run the full build and test suite (commands in `AGENTS.md`).
 2. Walk the acceptance criteria in `spec.md` and tick the ones that are met, saying how each was verified.
-3. For .NET changes that touch messaging, run the `messaging-reviewer` agent over the diff and address its findings.
-4. Set `Status: done` in `spec.md` and summarize what changed, what was verified and anything left open.
+3. If the change touches messaging or async flows, run the `messaging-reviewer` agent over the diff and address its findings.
+4. Run `review` on the whole diff, or the `reviewer` agent for an independent look.
+5. Run `wrap-up`: it records what was learned and sets `Status: done`.
 
 Commit only if the user asks.

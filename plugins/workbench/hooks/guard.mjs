@@ -1,50 +1,43 @@
 // Guardian hook for PreToolUse. Reads the tool call from stdin.
 // Exit 0 lets the call through; exit 2 blocks it and shows stderr to Claude.
 //
-// Global rules (every project):
-//   1. No edits to secret files (.env*, credentials, keys), .env.example and friends are allowed.
-//   2. No `git commit` while a secret file is staged.
-//   3. No force-push to main or master.
+// Always on:
+//   - No reading secret files with Read/Grep, no editing them with Edit/Write/MultiEdit/NotebookEdit.
+//   - No reading or writing secret files through the shell (Bash and PowerShell).
+//   - No `git add` of a secret, no `git commit` that would include one (`-a` included).
+//   - No force-push to main/master, including `+ref` refspecs.
 //
-// Per-project rules, opt-in through <project>/.claude/guardians.json:
-//   { "forbidden": [{ "text": "—", "reason": "...", "paths": ["src/"] }],
-//     "prePush": "npm run build" }
+// Per project, opt-in through <project>/.claude/guardians.json:
+//   { "forbidden": [{ "text": "console.log(", "reason": "Use the logger.", "paths": ["src/"] }],
+//     "prePush": "npm test" }        // or an argument array: ["npm", "test"]
 
 import { execSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
-import { basename, join, relative } from 'node:path';
+import { basename, relative } from 'node:path';
+import { block, loadGuardians, projectDirOf, readEvent } from './lib/event.mjs';
+import { runArgv, tail } from './lib/run.mjs';
+import { isIgnoreFile, isSecretFile } from './lib/secrets.mjs';
+import { commandName, hasShortFlag, parseGit, splitCommand, stripPrefix } from './lib/shell.mjs';
 
-const SECRET_FILE = /(^|[\\/])(\.env(\.[\w-]+)?|credentials\.json|secrets?\.(json|ya?ml)|id_rsa|id_ed25519|[\w-]+\.(pem|pfx|p12|key))$/i;
-const SECRET_ALLOWED = /\.env\.(example|sample|template)$|\.env-example$/i;
+const FILE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
+const READ_TOOLS = new Set(['Read', 'Grep']);
+const PROTECTED_BRANCH = /^(refs\/heads\/)?(main|master)$/;
 
-function block(message) {
-  process.stderr.write(`[workbench guardian] ${message}\n`);
-  process.exit(2);
-}
+// Commands that may name a secret file without reading or changing it.
+const METADATA_ONLY = new Set(['test', '[', '[[', 'test-path', 'ls', 'dir', 'get-childitem', 'gci', 'get-item', 'gi', 'stat']);
 
-function isSecretFile(path) {
-  return SECRET_FILE.test(path) && !SECRET_ALLOWED.test(path);
-}
-
-function loadProjectRules(projectDir) {
-  const file = join(projectDir, '.claude', 'guardians.json');
-  if (!existsSync(file)) return {};
-  try {
-    return JSON.parse(readFileSync(file, 'utf8'));
-  } catch {
-    block(`Could not parse ${file}. Fix the JSON or remove the file.`);
-  }
-}
+// ---------- file tools ----------
 
 function newTextOf(tool, input) {
   if (tool === 'Write') return input.content ?? '';
   if (tool === 'Edit') return input.new_string ?? '';
   if (tool === 'MultiEdit') return (input.edits ?? []).map(e => e.new_string ?? '').join('\n');
+  if (tool === 'NotebookEdit') return input.new_source ?? '';
   return '';
 }
 
 function checkFileEdit(tool, input, projectDir, rules) {
-  const path = input.file_path ?? '';
+  const path = input.file_path ?? input.notebook_path ?? '';
   if (isSecretFile(path)) {
     block(`Editing ${basename(path)} is blocked: it looks like a secret file. Ask the user to change it by hand.`);
   }
@@ -53,74 +46,150 @@ function checkFileEdit(tool, input, projectDir, rules) {
   const text = newTextOf(tool, input);
   for (const rule of rules.forbidden ?? []) {
     const applies = !rule.paths || rule.paths.some(p => rel.startsWith(p));
-    if (applies && text.includes(rule.text)) {
+    if (applies && rule.text && text.includes(rule.text)) {
       block(`"${rule.text}" is not allowed in ${rel}. ${rule.reason ?? ''}`.trim());
     }
   }
 }
 
-function git(args, cwd) {
-  return execSync(`git ${args}`, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+// ---------- git ----------
+
+function gitLines(cwd, args) {
+  try {
+    return execSync(`git ${args}`, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+      .split('\n').map(s => s.trim()).filter(Boolean);
+  } catch {
+    return null; // not a git repo, or git missing
+  }
 }
 
-function checkBash(command, cwd, rules) {
-  if (/\bgit\b.*\bcommit\b/.test(command)) {
-    let staged = [];
-    try {
-      staged = git('diff --cached --name-only', cwd).split('\n').filter(Boolean);
-    } catch {
-      return; // not a git repo
-    }
-    const secrets = staged.filter(isSecretFile);
-    if (secrets.length) {
-      block(`Commit blocked: secret files are staged (${secrets.join(', ')}). Unstage them with "git restore --staged <file>".`);
-    }
+function checkGitAdd({ args, cwd }) {
+  const paths = args.filter(a => !a.startsWith('-'));
+  const explicit = paths.filter(isSecretFile);
+  if (explicit.length) {
+    block(`"git add ${explicit.join(' ')}" is blocked: secret files must not be staged. Add them to .gitignore instead.`);
   }
 
-  if (/\bgit\b.*\bpush\b/.test(command)) {
-    const force = /\s(--force|-f|--force-with-lease)\b/.test(command);
-    if (force && /\b(main|master)\b/.test(command)) {
+  const broad = args.some(a => ['-A', '--all', '-u', '--update', '--no-ignore-removal'].includes(a))
+    || hasShortFlag(args, 'A') || paths.some(p => p === '.' || p === '*' || p === ':/' || p === './');
+  if (!broad) return;
+  const candidates = [
+    ...(gitLines(cwd, 'ls-files --others --exclude-standard') ?? []),
+    ...(gitLines(cwd, 'diff --name-only') ?? []),
+  ];
+  const secrets = [...new Set(candidates.filter(isSecretFile))];
+  if (secrets.length) {
+    block(`"git add" would stage secret files (${secrets.join(', ')}). Add them to .gitignore first, then stage files explicitly.`);
+  }
+}
+
+function checkGitCommit({ args, cwd }) {
+  const staged = gitLines(cwd, 'diff --cached --name-only');
+  if (staged === null) return;
+  const all = args.includes('--all') || hasShortFlag(args, 'a');
+  const included = all ? [...staged, ...(gitLines(cwd, 'diff --name-only') ?? [])] : staged;
+  const secrets = [...new Set(included.filter(isSecretFile))];
+  if (secrets.length) {
+    block(`Commit blocked: it would include secret files (${secrets.join(', ')}). Unstage them with "git restore --staged <file>"${all ? ' and commit without -a' : ''}.`);
+  }
+}
+
+function checkGitPush({ args, cwd }, rules) {
+  const refspecs = args.filter(a => !a.startsWith('-')).slice(1); // first positional is the remote
+  const forceFlag = args.some(a => ['--force', '--force-with-lease', '--force-if-includes', '--mirror'].includes(a) || a.startsWith('--force-with-lease='))
+    || hasShortFlag(args, 'f');
+  const forcedRefs = refspecs.filter(r => r.startsWith('+')).map(r => r.slice(1));
+  const destination = ref => (ref.includes(':') ? ref.split(':').pop() : ref);
+
+  if (forcedRefs.some(r => PROTECTED_BRANCH.test(destination(r)))) {
+    block('Force-push to main/master (via "+refspec") is blocked. Ask the user to do it by hand if it is really intended.');
+  }
+  if (forceFlag) {
+    if (refspecs.some(r => PROTECTED_BRANCH.test(destination(r.replace(/^\+/, ''))))) {
       block('Force-push to main/master is blocked. Ask the user to do it by hand if it is really intended.');
     }
-    if (force) {
-      try {
-        const branch = git('rev-parse --abbrev-ref HEAD', cwd).trim();
-        if (branch === 'main' || branch === 'master') {
-          block(`Force-push while on ${branch} is blocked. Ask the user to do it by hand if it is really intended.`);
-        }
-      } catch {
-        // not a git repo
+    const branch = gitLines(cwd, 'rev-parse --abbrev-ref HEAD')?.[0];
+    if (!refspecs.length && branch && PROTECTED_BRANCH.test(branch)) {
+      block(`Force-push while on ${branch} is blocked. Ask the user to do it by hand if it is really intended.`);
+    }
+  }
+
+  if (rules.prePush) runCheck(rules.prePush, cwd, 'Push blocked');
+}
+
+function runCheck(check, cwd, label) {
+  if (Array.isArray(check)) {
+    const r = runArgv(check, { cwd, timeout: 600_000 });
+    if (r.status !== 0) block(`${label}: "${check.join(' ')}" failed. Fix it first.\n${tail(r.error ?? r.output)}`);
+    return;
+  }
+  try {
+    // A string check comes from the project's own config, so it may use shell syntax.
+    execSync(check, { cwd, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', timeout: 600_000 });
+  } catch (err) {
+    block(`${label}: "${check}" failed. Fix it first.\n${tail(`${err.stdout ?? ''}${err.stderr ?? ''}`)}`);
+  }
+}
+
+// ---------- shell ----------
+
+function checkShell(command, cwd, rules) {
+  for (const segment of splitCommand(command)) {
+    const words = stripPrefix(segment.words);
+    const name = commandName(words[0]);
+    const gitCall = parseGit(words, cwd);
+
+    if (gitCall) {
+      const sub = gitCall.sub;
+      if (sub === 'add' || sub === 'stage') checkGitAdd(gitCall);
+      if (sub === 'commit') checkGitCommit(gitCall);
+      if (sub === 'push') checkGitPush(gitCall, rules);
+      // git only ever reads or writes secrets through add/commit (handled above); naming them in
+      // check-ignore, ls-files, status, rm --cached and log is harmless.
+      if (sub !== 'show' && sub !== 'cat-file') {
+        checkRedirects(segment.redirects);
+        continue;
       }
     }
 
-    if (rules.prePush) {
-      try {
-        execSync(rules.prePush, { cwd, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' });
-      } catch (err) {
-        const output = `${err.stdout ?? ''}${err.stderr ?? ''}`.trim().split('\n').slice(-20).join('\n');
-        block(`Push blocked: "${rules.prePush}" failed. Fix it before pushing.\n${output}`);
-      }
+    checkRedirects(segment.redirects);
+    if (METADATA_ONLY.has(name)) continue;
+    if ([...words, ...segment.redirects].some(isIgnoreFile)) continue; // e.g. echo ".env" >> .gitignore
+    const secret = words.slice(1).find(isSecretFile);
+    if (secret) {
+      block(`"${words[0]}" on ${secret} is blocked: secret files must not be read or changed by the agent. Ask the user to do it by hand.`);
     }
   }
 }
 
-let raw = '';
-process.stdin.setEncoding('utf8');
-process.stdin.on('data', chunk => (raw += chunk));
-process.stdin.on('end', () => {
-  let event;
-  try {
-    event = JSON.parse(raw);
-  } catch {
-    process.exit(0); // never break Claude Code over a malformed event
+function checkRedirects(redirects) {
+  const secret = redirects.find(t => isSecretFile(t) && !isIgnoreFile(t));
+  if (secret) block(`Writing to ${secret} through the shell is blocked: it looks like a secret file. Ask the user to change it by hand.`);
+}
+
+// ---------- read tools ----------
+
+function checkRead(input) {
+  const path = input.file_path ?? input.path ?? '';
+  if (isSecretFile(path)) {
+    block(`Reading ${basename(path)} is blocked: it looks like a secret file and its content would enter the context. Ask the user for the specific value you need, or read .env.example.`);
   }
+}
 
-  const tool = event.tool_name;
-  const input = event.tool_input ?? {};
-  const projectDir = process.env.CLAUDE_PROJECT_DIR || event.cwd || process.cwd();
-  const rules = loadProjectRules(projectDir);
+// ---------- main ----------
 
-  if (tool === 'Edit' || tool === 'Write' || tool === 'MultiEdit') checkFileEdit(tool, input, projectDir, rules);
-  if (tool === 'Bash') checkBash(input.command ?? '', event.cwd || projectDir, rules);
-  process.exit(0);
-});
+const event = await readEvent();
+if (!event) process.exit(0);
+
+const tool = event.tool_name;
+const input = event.tool_input ?? {};
+const projectDir = projectDirOf(event);
+
+if (READ_TOOLS.has(tool)) checkRead(input);
+if (FILE_TOOLS.has(tool) || SHELL_TOOLS.has(tool)) {
+  const { rules, error } = loadGuardians(projectDir);
+  if (error) block(`${error}. Fix the JSON or remove the file.`);
+  if (FILE_TOOLS.has(tool)) checkFileEdit(tool, input, projectDir, rules);
+  if (SHELL_TOOLS.has(tool)) checkShell(String(input.command ?? ''), event.cwd || projectDir, rules);
+}
+process.exit(0);

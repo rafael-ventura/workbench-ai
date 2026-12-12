@@ -22,4 +22,4 @@ Write the order, the blockers with a proposed path for each, and the test strate
 5. Commit per project so any step can be reverted alone.
 
 ## 4. Verify
-Full build, all tests, and a run of the app with `test`. List behavior differences found and anything deferred.
+Full build, all tests, and a run of the app with `verify-e2e`. List behavior differences found and anything deferred.

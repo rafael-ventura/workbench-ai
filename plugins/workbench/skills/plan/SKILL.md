@@ -1,6 +1,7 @@
 ---
 name: plan
-description: Turn an approved specs/NNN-slug/spec.md into plan.md, the technical approach (files, contracts, data, risks, test strategy). Use after /workbench:spec is approved, or when the user asks how to implement a spec.
+description: Turn an approved specs/NNN-slug/spec.md into plan.md, the technical approach (files, contracts, data, risks, test strategy). Run it when the user types /workbench:plan after approving a spec.
+disable-model-invocation: true
 ---
 
 # Plan: decide the how
@@ -9,7 +10,7 @@ Read `specs/NNN-*/spec.md` (ask which one if there are several drafts) and write
 
 ## Steps
 
-1. **Research the codebase.** Map the entry points, the layers the change crosses and the existing patterns to reuse. Use Serena or Roslyn for C# symbols, Context7 for third-party library docs and Microsoft Learn for .NET APIs. Never guess an API signature.
+1. **Research the codebase.** Map the entry points, the layers the change crosses and the existing patterns to reuse. Use the language server where available to resolve real symbols, and Context7 for third-party library docs. Never guess an API signature.
 2. **Pick one approach.** If there are real alternatives, list them in one line each with the trade-off, then commit to one and say why.
 3. **Write `plan.md`** with the template below.
 4. **Check against the spec.** Every requirement and acceptance criterion must map to something in the plan. Flag gaps instead of silently dropping them.

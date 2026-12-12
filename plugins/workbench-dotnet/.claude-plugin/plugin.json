@@ -1,0 +1,9 @@
+{
+  "name": "workbench-dotnet",
+  "description": ".NET stack pack for workbench: upgrade-dotnet skill, .NET data and messaging notes, Microsoft Learn and NuGet MCP servers.",
+  "version": "2.0.0",
+  "author": {
+    "name": "Rafael Siqueira",
+    "url": "https://github.com/rafael-ventura"
+  }
+}

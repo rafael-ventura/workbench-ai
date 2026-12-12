@@ -1,13 +1,37 @@
 {
   "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
   "name": "workbench-ai",
-  "description": "Skills, MCP servers and guardrail hooks for Claude Code: a workbench for shipping software faster without lowering the bar.",
-  "owner": { "name": "Rafael Siqueira", "email": "raf4ael@gmail.com" },
+  "description": "A language-agnostic workbench for Claude Code: method as skills, knowledge through few measured MCP servers, limits as hooks. One core plus optional stack packs.",
+  "owner": { "name": "Rafael Siqueira", "url": "https://github.com/rafael-ventura" },
   "plugins": [
     {
       "name": "workbench",
-      "description": "Spec-driven development flow (spec, plan, tasks, implement), .NET and messaging agents, and guardian hooks.",
+      "description": "Core, for every project: develop/spec/plan/tasks/implement/wrap-up flow, review, debug, tests, trace, git and ADR skills, independent review agents, and guardian hooks.",
       "source": "./plugins/workbench",
+      "category": "development"
+    },
+    {
+      "name": "workbench-node",
+      "description": "Node.js / TypeScript pack: package manager discipline, dependency upgrades, lint and type-check notes.",
+      "source": "./plugins/workbench-node",
+      "category": "development"
+    },
+    {
+      "name": "workbench-python",
+      "description": "Python pack: uv/poetry/pip environments, pytest, ruff and type checking.",
+      "source": "./plugins/workbench-python",
+      "category": "development"
+    },
+    {
+      "name": "workbench-dotnet",
+      "description": ".NET pack: upgrade-dotnet skill, EF Core / messaging notes, Microsoft Learn and NuGet MCP servers.",
+      "source": "./plugins/workbench-dotnet",
+      "category": "development"
+    },
+    {
+      "name": "workbench-web",
+      "description": "Web UI pack: pinned Playwright MCP and a web-quality skill for accessibility, performance and responsive checks.",
+      "source": "./plugins/workbench-web",
       "category": "development"
     }
   ]
